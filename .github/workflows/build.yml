@@ -1,0 +1,52 @@
+name: SideStore PR15
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Fetch SideStore and apply reviewed SideSign source changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 0.7.0-alpha https://github.com/SideStore/SideStore.git app
+          cd app
+          test "$(git rev-parse HEAD)" = 6032424a0e56c1c319762e786099bdd9186a238b
+          git submodule update --init --recursive
+          cd Dependencies/SideSign
+          test "$(git rev-parse HEAD)" = a731c0d5a9a6617c7b385ae493e07ffb7f81cd5d
+          fix=963bb456041407535948aed989185cce8c129073
+          git fetch origin "$fix" || git fetch origin refs/pull/15/head
+          test "$(git rev-parse "$fix^")" = 752d1ef602aa792a432ffa1e71646dc1ecf7363c
+          git diff "$fix^" "$fix" -- Sources > "$RUNNER_TEMP/pr15.patch"
+          git apply --check "$RUNNER_TEMP/pr15.patch"
+          git apply "$RUNNER_TEMP/pr15.patch"
+          git diff --check
+          git diff --stat
+      - name: Archive and package
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_26.4.app/Contents/Developer
+          xcodebuild -version
+          brew install ldid xcbeautify
+          mkdir -p build/logs
+          NSUnbufferedIO=YES make -B build 2>&1 | xcbeautify --renderer github-actions
+          make fakesign
+          make ipa
+          unzip -tq SideStore.ipa
+          unzip -p SideStore.ipa Payload/SideStore.app/SideStore > "$RUNNER_TEMP/SideStore.bin"
+          for key in X-Apple-I-Client-Bundle-Id X-Apple-Client-App-Name; do
+            LC_ALL=C grep -aFq "$key" "$RUNNER_TEMP/SideStore.bin"
+          done
+          shasum -a 256 SideStore.ipa | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SideStore-PR15
+          path: app/SideStore.ipa
+          if-no-files-found: error
+          retention-days: 7
