@@ -6,7 +6,7 @@ permissions:
 jobs:
   ipa:
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - name: Fetch SideStore and apply reviewed SideSign source changes
         shell: bash
@@ -33,9 +33,12 @@ jobs:
           set -euo pipefail
           export DEVELOPER_DIR=/Applications/Xcode_26.4.app/Contents/Developer
           xcodebuild -version
-          brew install ldid xcbeautify
+          (command -v ldid || HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid) > "$RUNNER_TEMP/ldid.log" 2>&1 &
+          brew_pid=$!
           mkdir -p build/logs
-          NSUnbufferedIO=YES make -B build 2>&1 | xcbeautify --renderer github-actions
+          make -B build COMMON_BUILD_SETTINGS="-project AltStore.xcodeproj -scheme SideStore -sdk iphoneos -configuration Release -jobs 3 CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=XYZ0123456 ORG_IDENTIFIER=com.SideStore SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=incremental" > "$RUNNER_TEMP/archive.log" 2>&1 || { tail -100 "$RUNNER_TEMP/archive.log"; exit 1; }
+          wait "$brew_pid" || { tail -60 "$RUNNER_TEMP/ldid.log"; exit 1; }
+          command -v ldid
           make fakesign
           make ipa
           unzip -tq SideStore.ipa
